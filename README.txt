@@ -1,0 +1,62 @@
+MINIMIZATION 0.8.0 - Melvor Idle 2 real mini window
+===================================================
+
+What it does
+------------
+Shrinks the actual game window to 300x92, hides the full game view and its
+background image, and shows a compact HUD. The game keeps running normally;
+nothing is written to your save.
+
+HUD content
+-----------
+- Combat: two slim beveled health bars (player green, enemy red) with the
+  value centered on each bar, styled after the game's own health bars.
+- Thieving (扒窃) / Agility (灵巧): a single player health bar, since those
+  actions damage the player.
+- All other actions: skill name, target, thin progress bar, percent, remaining
+  time. Fishing and hunting report an indeterminate timer in the game, but the
+  mod reads their real ActionTimer.Progress so the bar still advances.
+- The "进食" button (green #016101) appears ONLY for combat / thieving /
+  agility, and triggers the game's manual-eat action. It is hidden for all
+  other actions.
+
+The main panel, skill block and food button reuse the same slim beveled texture
+as the health bars (dark 1px edge + top highlight + gradient), so there is no
+thick gold frame. In mini mode the window background is made transparent, so
+the grey strip under the HUD disappears. The game scales its whole canvas down
+to the window, so the mod compensates for that scale to draw the HUD in real,
+readable pixels (log line "HUD 缩放补偿").
+
+Install
+-------
+Requires Melvor Mod Loader 0.3.x. Download the latest Minimization-v*.zip from
+the GitHub or Gitee Releases page and extract it into the game root, so that
+you end up with:
+    Melvor Idle 2\mods\Minimization\Minimization.dll
+Then start the game from Steam. The loader log (MelvorModLoader.log) should
+show "Mod loaded: Minimization 0.8.0" and "4 mod(s) loaded".
+
+The compiled DLL is not stored in this repo; it is shipped only as a release
+zip. To build the zip yourself, run pack-release.ps1 (needs .NET 10 SDK).
+
+Use
+---
+- Press F10, or open the Mods menu (F1) and click "Minimization 迷你模式",
+  to switch between full and mini mode. The key can be changed in the Mods menu.
+- Drag anywhere on the panel to move the window.
+- Click "进食" (when visible) to eat the currently selected food.
+- Press the toggle key again to restore the original window size, position,
+  border, background and the full game screen.
+
+Removing it
+-----------
+Delete the mods\Minimization folder. The source project is kept in
+mods\Minimization\src and is not loaded by the game.
+
+Notes
+-----
+- Built against Melvor Mod Loader 0.3.1 and the game version installed on
+  19 December 2026. The game is in alpha; a game update may require a rebuild.
+- The game view is a plain Node, not a CanvasItem, so the mod hides every
+  visible canvas item under the root (except its own HUD) and restores their
+  original state when leaving mini mode.
