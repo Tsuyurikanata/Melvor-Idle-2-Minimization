@@ -30,6 +30,10 @@ public sealed class MinimizationMod : IMod
     private static readonly Color SkillBg = new(0.13f, 0.22f, 0.38f);
     private static readonly Color SkillTop = new(0.18f, 0.31f, 0.50f);
     private static readonly Color PanelFill = new(0.09f, 0.10f, 0.13f);
+    // Same-hue slim edges: much softer than the near-black StripEdge, so the
+    // skill/food/restore chips read as thin frames instead of heavy outlines.
+    private static readonly Color SkillEdge = new Color(0.13f, 0.22f, 0.38f).Darkened(0.45f);
+    private static readonly Color FoodEdge = new Color(0x01 / 255f, 0x61 / 255f, 0x01 / 255f).Darkened(0.5f);
     private static readonly Color TextMain = new(0.95f, 0.94f, 0.90f);
     private static readonly Color TextDim = new(0.70f, 0.72f, 0.76f);
     private static readonly Color Gold = new(0.95f, 0.80f, 0.35f);
@@ -68,6 +72,7 @@ public sealed class MinimizationMod : IMod
     private bool _savedBorderless;
     private bool _savedAlwaysOnTop;
     private bool _savedTransparent;
+    private bool _savedTransparentBg;
     private Color _savedClearColor;
     private bool _windowChanged;
     private readonly Dictionary<CanvasItem, bool> _hiddenNodes = new();
@@ -77,15 +82,19 @@ public sealed class MinimizationMod : IMod
     private const int MiniWidth = 300;
     private const int MiniHeight = 80;
 
+    /// <summary>Pick a UI string by the game's current locale (zh_* vs everything else).</summary>
+    private static string T(string en, string zh) =>
+        TranslationServer.GetLocale().StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? zh : en;
+
     public void OnLoad(ModContext ctx)
     {
         _ctx = ctx;
         // Enable per-pixel transparency so the borderless window's clear color
         // becomes truly transparent (needed for the rounded HUD to show through).
         ProjectSettings.SetSetting("application/window/per_pixel_transparency/enabled", true);
-        _ctx.Log($"Minimization 0.9.0 loaded (loader {Loader.Version}).");
+        _ctx.Log($"Minimization 0.10.0 loaded (loader {Loader.Version}).");
 
-        _window = _ctx.AddWindow("Minimization 迷你模式", Toggle, Key.F10);
+        _window = _ctx.AddWindow(T("Minimization Mini Mode", "Minimization 迷你模式"), Toggle, Key.F10);
         _ctx.Log($"切换键: {(_window.KeyLabel.Length == 0 ? "请在 F1 菜单中设置" : _window.KeyLabel)}，或 F1 菜单点击本项。");
 
         BuildHud();
@@ -101,7 +110,7 @@ public sealed class MinimizationMod : IMod
         _panel.Position = new Vector2(2, 2);
         _panel.CustomMinimumSize = new Vector2(294, 0);
         _panel.GuiInput += OnDragGuiInput;
-        _panel.TooltipText = "拖动面板移动窗口";
+        _panel.TooltipText = T("Drag panel to move window", "拖动面板移动窗口");
         _layer.AddChild(_panel);
 
         var column = new VBoxContainer();
@@ -114,7 +123,7 @@ public sealed class MinimizationMod : IMod
         row1.CustomMinimumSize = new Vector2(0, 20);
         column.AddChild(row1);
 
-        _skillBox = MakeRoundPanel(SkillBg, StripEdge, 6, 2);
+        _skillBox = MakeRoundPanel(SkillBg, SkillEdge, 6, 2);
         _skillBox.CustomMinimumSize = new Vector2(60, 20);
         _skill = MakeLabel("", 14, TextMain, true);
         _skillBox.AddChild(_skill);
@@ -125,12 +134,12 @@ public sealed class MinimizationMod : IMod
         _target.HorizontalAlignment = HorizontalAlignment.Center;
         row1.AddChild(_target);
 
-        _eat = new Button { Text = "进食" };
+        _eat = new Button { Text = T("Eat", "进食") };
         _eat.AddThemeFontSizeOverride("font_size", 12);
         _eat.CustomMinimumSize = new Vector2(44, 20);
-        _eat.AddThemeStyleboxOverride("normal", MakeFlat(FoodGreen, StripEdge, 5));
-        _eat.AddThemeStyleboxOverride("hover", MakeFlat(FoodGreen.Lightened(0.15f), StripEdge, 5));
-        _eat.AddThemeStyleboxOverride("pressed", MakeFlat(FoodGreen.Darkened(0.15f), StripEdge, 5));
+        _eat.AddThemeStyleboxOverride("normal", MakeFlat(FoodGreen, FoodEdge, 5));
+        _eat.AddThemeStyleboxOverride("hover", MakeFlat(FoodGreen.Lightened(0.15f), FoodEdge, 5));
+        _eat.AddThemeStyleboxOverride("pressed", MakeFlat(FoodGreen.Darkened(0.15f), FoodEdge, 5));
         _eat.AddThemeColorOverride("font_color", TextMain);
         _eat.Pressed += OnEat;
         row1.AddChild(_eat);
@@ -185,12 +194,12 @@ public sealed class MinimizationMod : IMod
         _detail.CustomMinimumSize = new Vector2(0, 16);
         detailRow.AddChild(_detail);
 
-        _restore = new Button { Text = "还原" };
+        _restore = new Button { Text = T("Restore", "还原") };
         _restore.AddThemeFontSizeOverride("font_size", 10);
         _restore.CustomMinimumSize = new Vector2(38, 16);
-        _restore.AddThemeStyleboxOverride("normal", MakeFlat(SkillBg, StripEdge, 5));
-        _restore.AddThemeStyleboxOverride("hover", MakeFlat(SkillTop, StripEdge, 5));
-        _restore.AddThemeStyleboxOverride("pressed", MakeFlat(SkillBg.Darkened(0.15f), StripEdge, 5));
+        _restore.AddThemeStyleboxOverride("normal", MakeFlat(SkillBg, SkillEdge, 5));
+        _restore.AddThemeStyleboxOverride("hover", MakeFlat(SkillTop, SkillEdge, 5));
+        _restore.AddThemeStyleboxOverride("pressed", MakeFlat(SkillBg.Darkened(0.15f), SkillEdge, 5));
         _restore.AddThemeColorOverride("font_color", TextMain);
         _restore.Pressed += OnRestore;
         detailRow.AddChild(_restore);
@@ -391,18 +400,18 @@ public sealed class MinimizationMod : IMod
         Game? game = _game;
         if (game == null)
         {
-            ShowProgress("未打开角色", "—", "—", "", 0);
+            ShowProgress(T("No Character", "未打开角色"), "—", "—", "", 0);
             return;
         }
 
         var action = game.ActionManager.ActiveActions.LastOrDefault();
         if (action == null || !action.IsStarted)
         {
-            ShowProgress("空闲", "—", "—", "", 0);
+            ShowProgress(T("Idle", "空闲"), "—", "—", "", 0);
             return;
         }
 
-        string skill = action.Entity?.DisplayName?.Text ?? "未知技能";
+        string skill = action.Entity?.DisplayName?.Text ?? T("Unknown", "未知技能");
         string target = action.CurrentDescription?.DisplayName?.Text ?? "—";
 
         // Combat: two health bars (player + enemy), food button shown.
@@ -417,19 +426,19 @@ public sealed class MinimizationMod : IMod
             _target.Text = target;
             SetHealth(_playerBar, _playerText, combat.Player?.Health?.Current, combat.Player?.Health?.Max);
             SetHealth(_enemyBar, _enemyText, combat.Enemy?.Health?.Current, combat.Enemy?.Health?.Max);
-            _detail.Text = combat.IsPaused ? "战斗已暂停" : "战斗中";
+            _detail.Text = combat.IsPaused ? T("Combat Paused", "战斗已暂停") : T("In Combat", "战斗中");
             return;
         }
 
         // Thieving & agility: single player-health bar, food button shown.
         if (action is ThievingActionComponent thieving)
         {
-            ShowOwnHealth(thieving.Health, skill, target, "扒窃中");
+            ShowOwnHealth(thieving.Health, skill, target, T("Thieving", "扒窃中"));
             return;
         }
         if (action is AgilityActionComponent agility)
         {
-            ShowOwnHealth(agility.Health, skill, target, "灵巧中");
+            ShowOwnHealth(agility.Health, skill, target, T("Agility", "灵巧中"));
             return;
         }
 
@@ -439,14 +448,17 @@ public sealed class MinimizationMod : IMod
         var timer = action.ActionTimer;
         if (timer == null)
         {
-            ShowProgress(skill, target, "—", "进度: 不确定", 0);
+            ShowProgress(skill, target, "—", T("Indeterminate", "进度: 不确定"), 0);
             return;
         }
 
         double progress = double.IsFinite(timer.Progress) ? Math.Clamp(timer.Progress, 0, 1) : 0;
         double wait = double.IsFinite(timer.WaitTime) && timer.WaitTime > 0 ? timer.WaitTime : 0;
         double left = wait * (1 - progress);
-        ShowProgress(skill, target, $"{progress:P0}", $"剩余 {left:F1}s  ·  {timer.TicksLeft} tick", progress * 100);
+        string detail = TranslationServer.GetLocale().StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+            ? $"剩余 {left:F1}s  ·  {timer.TicksLeft} tick"
+            : $"{left:F1}s left  ·  {timer.TicksLeft} ticks";
+        ShowProgress(skill, target, $"{progress:P0}", detail, progress * 100);
     }
 
     private void ShowOwnHealth(ICharacterHealth? health, string skill, string target, string detail)
@@ -523,7 +535,12 @@ public sealed class MinimizationMod : IMod
         DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Borderless, true);
         DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.AlwaysOnTop, true);
         DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Transparent, true);
+        // The root viewport otherwise clears every frame to an opaque color,
+        // which shows as a black rectangle behind the rounded HUD. TransparentBg
+        // makes that clear transparent so the panel corners reveal the desktop.
+        _ctx.Tree.Root.TransparentBg = true;
         RenderingServer.SetDefaultClearColor(new Color(0, 0, 0, 0));
+        DisplayServer.WindowSetColor(new Color(0, 0, 0, 0));
         DisplayServer.WindowSetSize(new Vector2I(MiniWidth, MiniHeight));
         if (_miniPos.HasValue) DisplayServer.WindowSetPosition(_miniPos.Value);
         ApplyHudScale();
@@ -538,6 +555,7 @@ public sealed class MinimizationMod : IMod
         _savedBorderless = DisplayServer.WindowGetFlag(DisplayServer.WindowFlags.Borderless);
         _savedAlwaysOnTop = DisplayServer.WindowGetFlag(DisplayServer.WindowFlags.AlwaysOnTop);
         _savedTransparent = DisplayServer.WindowGetFlag(DisplayServer.WindowFlags.Transparent);
+        _savedTransparentBg = _ctx.Tree.Root.TransparentBg;
         _savedClearColor = RenderingServer.GetDefaultClearColor();
         _windowChanged = true;
     }
@@ -547,7 +565,9 @@ public sealed class MinimizationMod : IMod
         if (!_windowChanged) return;
         DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.AlwaysOnTop, _savedAlwaysOnTop);
         DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Transparent, _savedTransparent);
+        _ctx.Tree.Root.TransparentBg = _savedTransparentBg;
         RenderingServer.SetDefaultClearColor(_savedClearColor);
+        DisplayServer.WindowSetColor(_savedClearColor);
         DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Borderless, _savedBorderless);
         DisplayServer.WindowSetMode(_savedMode);
         DisplayServer.WindowSetMinSize(_savedMinSize);
