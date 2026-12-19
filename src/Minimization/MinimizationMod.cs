@@ -29,6 +29,7 @@ public sealed class MinimizationMod : IMod
     private static readonly Color StripBottom = new(0.04f, 0.045f, 0.06f);
     private static readonly Color SkillBg = new(0.13f, 0.22f, 0.38f);
     private static readonly Color SkillTop = new(0.18f, 0.31f, 0.50f);
+    private static readonly Color PanelFill = new(0.09f, 0.10f, 0.13f);
     private static readonly Color TextMain = new(0.95f, 0.94f, 0.90f);
     private static readonly Color TextDim = new(0.70f, 0.72f, 0.76f);
     private static readonly Color Gold = new(0.95f, 0.80f, 0.35f);
@@ -43,6 +44,7 @@ public sealed class MinimizationMod : IMod
     private Label _target = null!;
     private Label _detail = null!;
     private Button _eat = null!;
+    private Button _restore = null!;
     private HBoxContainer _progressRow = null!;
     private ProgressBar _bar = null!;
     private Label _percent = null!;
@@ -58,6 +60,7 @@ public sealed class MinimizationMod : IMod
     private bool _dragging;
     private Vector2I _dragStartMouse;
     private Vector2I _dragStartWindow;
+    private Vector2I? _miniPos;
     private Vector2I _savedSize;
     private Vector2I _savedPos;
     private Vector2I _savedMinSize;
@@ -72,12 +75,15 @@ public sealed class MinimizationMod : IMod
     private Game? _game;
 
     private const int MiniWidth = 300;
-    private const int MiniHeight = 92;
+    private const int MiniHeight = 80;
 
     public void OnLoad(ModContext ctx)
     {
         _ctx = ctx;
-        _ctx.Log($"Minimization 0.8.0 loaded (loader {Loader.Version}).");
+        // Enable per-pixel transparency so the borderless window's clear color
+        // becomes truly transparent (needed for the rounded HUD to show through).
+        ProjectSettings.SetSetting("application/window/per_pixel_transparency/enabled", true);
+        _ctx.Log($"Minimization 0.9.0 loaded (loader {Loader.Version}).");
 
         _window = _ctx.AddWindow("Minimization 迷你模式", Toggle, Key.F10);
         _ctx.Log($"切换键: {(_window.KeyLabel.Length == 0 ? "请在 F1 菜单中设置" : _window.KeyLabel)}，或 F1 菜单点击本项。");
@@ -91,7 +97,7 @@ public sealed class MinimizationMod : IMod
     {
         _layer = new CanvasLayer { Layer = 110, Visible = false };
 
-        _panel = MakeBarPanel(StripEdge, StripHi, StripTop, StripBottom, 3);
+        _panel = MakeRoundPanel(PanelFill, StripEdge, 10, 4);
         _panel.Position = new Vector2(2, 2);
         _panel.CustomMinimumSize = new Vector2(294, 0);
         _panel.GuiInput += OnDragGuiInput;
@@ -108,7 +114,7 @@ public sealed class MinimizationMod : IMod
         row1.CustomMinimumSize = new Vector2(0, 20);
         column.AddChild(row1);
 
-        _skillBox = MakeBarPanel(StripEdge, new Color(0.30f, 0.44f, 0.64f), SkillTop, SkillBg, 2);
+        _skillBox = MakeRoundPanel(SkillBg, StripEdge, 6, 2);
         _skillBox.CustomMinimumSize = new Vector2(60, 20);
         _skill = MakeLabel("", 14, TextMain, true);
         _skillBox.AddChild(_skill);
@@ -122,9 +128,9 @@ public sealed class MinimizationMod : IMod
         _eat = new Button { Text = "进食" };
         _eat.AddThemeFontSizeOverride("font_size", 12);
         _eat.CustomMinimumSize = new Vector2(44, 20);
-        _eat.AddThemeStyleboxOverride("normal", MakeFlat(FoodGreen, StripEdge, 2));
-        _eat.AddThemeStyleboxOverride("hover", MakeFlat(FoodGreen.Lightened(0.15f), StripEdge, 2));
-        _eat.AddThemeStyleboxOverride("pressed", MakeFlat(FoodGreen.Darkened(0.15f), StripEdge, 2));
+        _eat.AddThemeStyleboxOverride("normal", MakeFlat(FoodGreen, StripEdge, 5));
+        _eat.AddThemeStyleboxOverride("hover", MakeFlat(FoodGreen.Lightened(0.15f), StripEdge, 5));
+        _eat.AddThemeStyleboxOverride("pressed", MakeFlat(FoodGreen.Darkened(0.15f), StripEdge, 5));
         _eat.AddThemeColorOverride("font_color", TextMain);
         _eat.Pressed += OnEat;
         row1.AddChild(_eat);
@@ -168,10 +174,26 @@ public sealed class MinimizationMod : IMod
             out _enemyBar, out _enemyText);
         _hpRow.AddChild(_enemyHost);
 
-        // Row 3: detail
+        // Row 3: detail (left) + restore button (bottom right)
+        var detailRow = new HBoxContainer();
+        detailRow.AddThemeConstantOverride("separation", 4);
+        detailRow.CustomMinimumSize = new Vector2(0, 16);
+        column.AddChild(detailRow);
+
         _detail = MakeLabel("", 11, TextDim, false);
-        _detail.CustomMinimumSize = new Vector2(0, 11);
-        column.AddChild(_detail);
+        _detail.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _detail.CustomMinimumSize = new Vector2(0, 16);
+        detailRow.AddChild(_detail);
+
+        _restore = new Button { Text = "还原" };
+        _restore.AddThemeFontSizeOverride("font_size", 10);
+        _restore.CustomMinimumSize = new Vector2(38, 16);
+        _restore.AddThemeStyleboxOverride("normal", MakeFlat(SkillBg, StripEdge, 5));
+        _restore.AddThemeStyleboxOverride("hover", MakeFlat(SkillTop, StripEdge, 5));
+        _restore.AddThemeStyleboxOverride("pressed", MakeFlat(SkillBg.Darkened(0.15f), StripEdge, 5));
+        _restore.AddThemeColorOverride("font_color", TextMain);
+        _restore.Pressed += OnRestore;
+        detailRow.AddChild(_restore);
 
         _ctx.Tree.Root.AddChild(_layer);
     }
@@ -243,10 +265,21 @@ public sealed class MinimizationMod : IMod
         };
     }
 
-    private static PanelContainer MakeBarPanel(Color edge, Color highlight, Color top, Color bottom, int margin)
+    /// <summary>
+    /// A rounded, anti-aliased panel. Godot exposes no window-level corner-radius
+    /// API, so the HUD panel itself is rounded and the window background is clear.
+    /// </summary>
+    private static PanelContainer MakeRoundPanel(Color bg, Color border, int radius, int margin)
     {
         var box = new PanelContainer();
-        var style = MakeBarStyle(edge, highlight, top, bottom);
+        var style = new StyleBoxFlat
+        {
+            BgColor = bg,
+            BorderColor = border,
+            AntiAliasing = true,
+        };
+        style.SetBorderWidthAll(1);
+        style.SetCornerRadiusAll(radius);
         style.SetContentMarginAll(margin);
         box.AddThemeStyleboxOverride("panel", style);
         return box;
@@ -254,7 +287,7 @@ public sealed class MinimizationMod : IMod
 
     private static StyleBoxFlat MakeFlat(Color bg, Color border, int radius)
     {
-        var style = new StyleBoxFlat { BgColor = bg, BorderColor = border };
+        var style = new StyleBoxFlat { BgColor = bg, BorderColor = border, AntiAliasing = true };
         style.SetBorderWidthAll(1);
         style.SetCornerRadiusAll(radius);
         return style;
@@ -301,6 +334,7 @@ public sealed class MinimizationMod : IMod
         {
             Vector2I delta = DisplayServer.MouseGetPosition() - _dragStartMouse;
             DisplayServer.WindowSetPosition(_dragStartWindow + delta);
+            _miniPos = DisplayServer.WindowGetPosition();
         }
     }
 
@@ -454,6 +488,11 @@ public sealed class MinimizationMod : IMod
 
     private void Toggle() => SetMini(!_mini);
 
+    private void OnRestore()
+    {
+        if (_mini) SetMini(false);
+    }
+
     private void SetMini(bool on)
     {
         if (_mini == on) return;
@@ -486,6 +525,7 @@ public sealed class MinimizationMod : IMod
         DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Transparent, true);
         RenderingServer.SetDefaultClearColor(new Color(0, 0, 0, 0));
         DisplayServer.WindowSetSize(new Vector2I(MiniWidth, MiniHeight));
+        if (_miniPos.HasValue) DisplayServer.WindowSetPosition(_miniPos.Value);
         ApplyHudScale();
     }
 
