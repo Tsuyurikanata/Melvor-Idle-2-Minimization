@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Godot;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Characters;
@@ -30,10 +31,12 @@ public sealed class MinimizationMod : IMod
     private static readonly Color SkillBg = new(0.13f, 0.22f, 0.38f);
     private static readonly Color SkillTop = new(0.18f, 0.31f, 0.50f);
     private static readonly Color PanelFill = new(0.09f, 0.10f, 0.13f);
-    // Same-hue slim edges: much softer than the near-black StripEdge, so the
-    // skill/food/restore chips read as thin frames instead of heavy outlines.
-    private static readonly Color SkillEdge = new Color(0.13f, 0.22f, 0.38f).Darkened(0.45f);
-    private static readonly Color FoodEdge = new Color(0x01 / 255f, 0x61 / 255f, 0x01 / 255f).Darkened(0.5f);
+    // Hairline edges: a shade LIGHTER than each chip's own fill, so the outline
+    // blends into the fill instead of reading as a heavy dark frame. Darkened
+    // edges looked like thick black borders against the already-dark panel.
+    private static readonly Color PanelEdge = new Color(0.09f, 0.10f, 0.13f).Lightened(0.10f);
+    private static readonly Color SkillEdge = new Color(0.13f, 0.22f, 0.38f).Lightened(0.18f);
+    private static readonly Color FoodEdge = new Color(0x01 / 255f, 0x61 / 255f, 0x01 / 255f).Lightened(0.22f);
     private static readonly Color TextMain = new(0.95f, 0.94f, 0.90f);
     private static readonly Color TextDim = new(0.70f, 0.72f, 0.76f);
     private static readonly Color Gold = new(0.95f, 0.80f, 0.35f);
@@ -76,6 +79,7 @@ public sealed class MinimizationMod : IMod
     private Color _savedClearColor;
     private bool _windowChanged;
     private readonly Dictionary<CanvasItem, bool> _hiddenNodes = new();
+    private bool _globalChordDown;
     private int _frame;
     private Game? _game;
 
@@ -89,13 +93,20 @@ public sealed class MinimizationMod : IMod
     public void OnLoad(ModContext ctx)
     {
         _ctx = ctx;
-        // Enable per-pixel transparency so the borderless window's clear color
-        // becomes truly transparent (needed for the rounded HUD to show through).
-        ProjectSettings.SetSetting("application/window/per_pixel_transparency/enabled", true);
-        _ctx.Log($"Minimization 0.10.0 loaded (loader {Loader.Version}).");
+        // Per-pixel transparency must be enabled BEFORE the window is created.
+        // The authoritative value is now set in override.cfg (see README); the
+        // runtime SetSetting below is only a fallback/keep-in-sync and uses the
+        // correct Godot 4 key (display/..., NOT application/...).
+        const string ppKey = "display/window/per_pixel_transparency/enabled";
+        ProjectSettings.SetSetting(ppKey, true);
+        _ctx.Log($"Minimization 0.13.0 loaded (loader {Loader.Version}).");
+        _ctx.Log($"透明诊断: 项目设置={ProjectSettings.GetSetting(ppKey)}, 系统支持={DisplayServer.IsWindowTransparencyAvailable()}");
 
-        _window = _ctx.AddWindow(T("Minimization Mini Mode", "Minimization 迷你模式"), Toggle, Key.F10);
-        _ctx.Log($"切换键: {(_window.KeyLabel.Length == 0 ? "请在 F1 菜单中设置" : _window.KeyLabel)}，或 F1 菜单点击本项。");
+        _window = _ctx.AddWindow(T("Minimization Mini Mode", "Minimization 迷你模式"), Toggle, Key.None);
+        // Default chord: Ctrl+M. Works in-game through the loader's hotkeys and,
+        // while another program has focus, through PollGlobalHotkey() below.
+        Hotkeys.SetKey(_window, new KeyChord(Key.M, true, false, false));
+        _ctx.Log($"切换键: {(_window.KeyLabel.Length == 0 ? "请在 F1 菜单中设置" : _window.KeyLabel)}（全局生效），或 F1 菜单点击本项。");
 
         BuildHud();
         _ctx.Frame += OnFrame;
@@ -106,7 +117,7 @@ public sealed class MinimizationMod : IMod
     {
         _layer = new CanvasLayer { Layer = 110, Visible = false };
 
-        _panel = MakeRoundPanel(PanelFill, StripEdge, 10, 4);
+        _panel = MakeRoundPanel(PanelFill, PanelEdge, 10, 4);
         _panel.Position = new Vector2(2, 2);
         _panel.CustomMinimumSize = new Vector2(294, 0);
         _panel.GuiInput += OnDragGuiInput;
@@ -123,7 +134,7 @@ public sealed class MinimizationMod : IMod
         row1.CustomMinimumSize = new Vector2(0, 20);
         column.AddChild(row1);
 
-        _skillBox = MakeRoundPanel(SkillBg, SkillEdge, 6, 2);
+        _skillBox = MakeChip(SkillBg, SkillEdge, 2);
         _skillBox.CustomMinimumSize = new Vector2(60, 20);
         _skill = MakeLabel("", 14, TextMain, true);
         _skillBox.AddChild(_skill);
@@ -137,9 +148,9 @@ public sealed class MinimizationMod : IMod
         _eat = new Button { Text = T("Eat", "进食") };
         _eat.AddThemeFontSizeOverride("font_size", 12);
         _eat.CustomMinimumSize = new Vector2(44, 20);
-        _eat.AddThemeStyleboxOverride("normal", MakeFlat(FoodGreen, FoodEdge, 5));
-        _eat.AddThemeStyleboxOverride("hover", MakeFlat(FoodGreen.Lightened(0.15f), FoodEdge, 5));
-        _eat.AddThemeStyleboxOverride("pressed", MakeFlat(FoodGreen.Darkened(0.15f), FoodEdge, 5));
+        _eat.AddThemeStyleboxOverride("normal", MakeChipStyle(FoodGreen, FoodEdge));
+        _eat.AddThemeStyleboxOverride("hover", MakeChipStyle(FoodGreen.Lightened(0.15f), FoodEdge));
+        _eat.AddThemeStyleboxOverride("pressed", MakeChipStyle(FoodGreen.Darkened(0.15f), FoodEdge));
         _eat.AddThemeColorOverride("font_color", TextMain);
         _eat.Pressed += OnEat;
         row1.AddChild(_eat);
@@ -197,9 +208,9 @@ public sealed class MinimizationMod : IMod
         _restore = new Button { Text = T("Restore", "还原") };
         _restore.AddThemeFontSizeOverride("font_size", 10);
         _restore.CustomMinimumSize = new Vector2(38, 16);
-        _restore.AddThemeStyleboxOverride("normal", MakeFlat(SkillBg, SkillEdge, 5));
-        _restore.AddThemeStyleboxOverride("hover", MakeFlat(SkillTop, SkillEdge, 5));
-        _restore.AddThemeStyleboxOverride("pressed", MakeFlat(SkillBg.Darkened(0.15f), SkillEdge, 5));
+        _restore.AddThemeStyleboxOverride("normal", MakeChipStyle(SkillBg, SkillEdge));
+        _restore.AddThemeStyleboxOverride("hover", MakeChipStyle(SkillTop, SkillEdge));
+        _restore.AddThemeStyleboxOverride("pressed", MakeChipStyle(SkillBg.Darkened(0.15f), SkillEdge));
         _restore.AddThemeColorOverride("font_color", TextMain);
         _restore.Pressed += OnRestore;
         detailRow.AddChild(_restore);
@@ -294,11 +305,69 @@ public sealed class MinimizationMod : IMod
         return box;
     }
 
-    private static StyleBoxFlat MakeFlat(Color bg, Color border, int radius)
+    /// <summary>
+    /// A PanelContainer using the exact-3px chip style below.
+    /// </summary>
+    private static PanelContainer MakeChip(Color bg, Color edge, int contentMargin)
     {
-        var style = new StyleBoxFlat { BgColor = bg, BorderColor = border, AntiAliasing = true };
-        style.SetBorderWidthAll(1);
-        style.SetCornerRadiusAll(radius);
+        var box = new PanelContainer();
+        var style = MakeChipStyle(bg, edge);
+        style.SetContentMarginAll(contentMargin);
+        box.AddThemeStyleboxOverride("panel", style);
+        return box;
+    }
+
+    /// <summary>
+    /// A chip with an EXACT 3px border and 3px rounded corners, drawn into a
+    /// 9-patch texture. StyleBoxFlat's BorderWidth / CornerRadius are multiplied
+    /// by the CanvasLayer scale compensation (~13.5x here), so a "1px" border
+    /// was rendered as a ~13px heavy frame and a 5px radius became a diamond.
+    /// StyleBoxTexture keeps its margin pixels at real screen size (same mechanism
+    /// as the health bars), so the edge stays exactly 3px on screen.
+    /// </summary>
+    private static StyleBoxTexture MakeChipStyle(Color fill, Color edge)
+    {
+        const int margin = 5;      // fixed 9-patch border/corner region
+        const int n = margin * 2 + 2;
+        const int border = 3;
+        const int radius = 3;
+        var img = Image.CreateEmpty(n, n, false, Image.Format.Rgba8);
+        for (int y = 0; y < n; y++)
+        {
+            for (int x = 0; x < n; x++)
+            {
+                // Round only the four margin corners; keep rest of the edge straight.
+                bool inCorner = (x < margin || x >= n - margin) && (y < margin || y >= n - margin);
+                if (inCorner)
+                {
+                    float cx = x < margin ? radius : n - 1 - radius;
+                    float cy = y < margin ? radius : n - 1 - radius;
+                    float dx = x - cx, dy = y - cy;
+                    if (dx * dx + dy * dy > radius * radius)
+                    {
+                        img.SetPixel(x, y, Colors.Transparent);
+                        continue;
+                    }
+                }
+                int dEdge = Math.Min(Math.Min(x, n - 1 - x), Math.Min(y, n - 1 - y));
+                img.SetPixel(x, y, dEdge < border ? edge : fill);
+            }
+        }
+        var style = new StyleBoxTexture
+        {
+            Texture = ImageTexture.CreateFromImage(img),
+            TextureMarginLeft = margin,
+            TextureMarginRight = margin,
+            TextureMarginTop = margin,
+            TextureMarginBottom = margin,
+        };
+        // Without explicit content margins StyleBoxTexture falls back to its 5px
+        // texture margin for padding, which made buttons ~8px taller and pushed
+        // the bottom row out of the 80px window. Keep horizontal breathing room
+        // only; vertical height is governed by the row minimum sizes.
+        style.SetContentMarginAll(0);
+        style.ContentMarginLeft = 4;
+        style.ContentMarginRight = 4;
         return style;
     }
 
@@ -378,8 +447,61 @@ public sealed class MinimizationMod : IMod
         }
     }
 
+    // ---- Global hotkey (works while another program has focus) ----
+
+    private const int VkShift = 0x10;
+    private const int VkControl = 0x11;
+    private const int VkMenu = 0x12;
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    private static bool IsVkDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    /// <summary>Maps a Godot Key to its Win32 virtual-key code.</summary>
+    private static int ToVirtualKey(Key key)
+    {
+        long raw = (long)key;
+        if (raw >= (long)Key.A && raw <= (long)Key.Z) return (int)raw;
+        if (raw >= (long)Key.Key0 && raw <= (long)Key.Key9) return (int)raw;
+        if (raw >= (long)Key.F1 && raw <= (long)Key.F12) return 0x70 + (int)(raw - (long)Key.F1);
+        if (key == Key.Space) return 0x20;
+        if (key == Key.Tab) return 0x09;
+        if (key == Key.Escape) return 0x1B;
+        if (key == Key.Enter) return 0x0D;
+        if (key == Key.Backspace) return 0x08;
+        return 0;
+    }
+
+    private bool IsHotkeyChordDown()
+    {
+        KeyChord chord = _window.Key;
+        if (chord.IsNone || chord.Key == Key.None) return false;
+        int vk = ToVirtualKey(chord.Key);
+        if (vk == 0) return false;
+        bool ctrl = IsVkDown(VkControl);
+        bool shift = IsVkDown(VkShift);
+        bool alt = IsVkDown(VkMenu);
+        return IsVkDown(vk) && ctrl == chord.Ctrl && shift == chord.Shift && alt == chord.Alt;
+    }
+
+    /// <summary>
+    /// The loader's hotkey only fires while the game has focus. When another
+    /// program is active, poll the chord directly with GetAsyncKeyState and
+    /// toggle on the press edge. While the game IS focused we only track the
+    /// state so the loader's own hotkey is not doubled.
+    /// </summary>
+    private void PollGlobalHotkey()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        bool down = IsHotkeyChordDown();
+        if (down && !_globalChordDown && !DisplayServer.WindowIsFocused()) Toggle();
+        _globalChordDown = down;
+    }
+
     private void OnFrame()
     {
+        PollGlobalHotkey();
         if (++_frame % 30 != 0) return;
         if (GameAccess.IsComputingOffline) return;
 
@@ -397,6 +519,13 @@ public sealed class MinimizationMod : IMod
 
     private void RefreshHud()
     {
+        // The game can switch language at runtime; keep the built-in button
+        // labels in sync instead of freezing them at BuildHud time.
+        string eatText = T("Eat", "进食");
+        if (_eat.Text != eatText) _eat.Text = eatText;
+        string restoreText = T("Restore", "还原");
+        if (_restore.Text != restoreText) _restore.Text = restoreText;
+
         Game? game = _game;
         if (game == null)
         {
@@ -541,6 +670,7 @@ public sealed class MinimizationMod : IMod
         _ctx.Tree.Root.TransparentBg = true;
         RenderingServer.SetDefaultClearColor(new Color(0, 0, 0, 0));
         DisplayServer.WindowSetColor(new Color(0, 0, 0, 0));
+        _ctx.Log($"透明应用: TransparentBg={_ctx.Tree.Root.TransparentBg}, TransparentFlag={DisplayServer.WindowGetFlag(DisplayServer.WindowFlags.Transparent)}, 系统支持={DisplayServer.IsWindowTransparencyAvailable()}");
         DisplayServer.WindowSetSize(new Vector2I(MiniWidth, MiniHeight));
         if (_miniPos.HasValue) DisplayServer.WindowSetPosition(_miniPos.Value);
         ApplyHudScale();
