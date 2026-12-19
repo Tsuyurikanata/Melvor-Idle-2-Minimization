@@ -9,3 +9,5 @@
 
 # Compiled mod DLL is shipped via GitHub/Gitee Releases as a zip, not tracked here
 Minimization.dll
+Minimization-v*.zip
+.pack-stage/
